@@ -1,16 +1,19 @@
-// Pedidos pagos via Pix (Mercado Pago).
+// Pedidos pagos via Pix (Mercado Pago, API de Orders).
 //
 // POST { action: 'criar', song_id, name?, note?, lat?, lng? }
 //   → cria o Pix no Mercado Pago e devolve QR code + "copia e cola".
 // POST { action: 'status', id }
 //   → diz se o Pix já foi pago (e confirma o pedido se o Mercado Pago já aprovou).
-// POST ?webhook=1 (chamado pelo Mercado Pago)
-//   → aviso de pagamento: consulta o pagamento na API e confirma o pedido.
+// POST ?webhook=1 (chamado pelo Mercado Pago, tópico "Order")
+//   → aviso de pagamento: consulta a order na API e confirma o pedido.
 //
 // Segredos (Supabase → Edge Functions → Secrets):
 //   MP_ACCESS_TOKEN     obrigatório: Access Token de produção do Mercado Pago
 //   MP_WEBHOOK_SECRET   opcional: "assinatura secreta" dos webhooks (valida o aviso)
 //   MP_PAYER_EMAIL      opcional: e-mail enviado como pagador (o Pix não usa, mas a API exige)
+//
+// Webhook: no painel do Mercado Pago (Suas integrações → aplicação → Webhooks), cadastre
+//   https://<projeto>.supabase.co/functions/v1/pedido-pix?webhook=1  com o tópico "Order".
 //
 // Publicar com verificação de JWT desligada (o Mercado Pago não manda token do Supabase):
 //   supabase functions deploy pedido-pix --no-verify-jwt
@@ -32,13 +35,8 @@ const MP_TOKEN = Deno.env.get('MP_ACCESS_TOKEN') ?? '';
 const MP_WEBHOOK_SECRET = Deno.env.get('MP_WEBHOOK_SECRET') ?? '';
 const PAYER_EMAIL = Deno.env.get('MP_PAYER_EMAIL') || 'pedidos@magionioficial.com.br';
 
-const PIX_MINUTES = 15;
+const PIX_MINUTES = 30; // mínimo aceito pelo Mercado Pago para Pix na API de Orders
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// Data no formato que o Mercado Pago aceita, no horário de Brasília (ex.: 2026-12-07T21:15:00.000-03:00)
-function mpDate(d: Date) {
-  return new Date(d.getTime() - 3 * 3600_000).toISOString().replace('Z', '-03:00');
-}
 
 function distanceM(lat1: number, lng1: number, lat2: number, lng2: number) {
   const r = (d: number) => (d * Math.PI) / 180;
@@ -55,22 +53,24 @@ async function mp(path: string, init: RequestInit = {}) {
   return { ok: r.ok, status: r.status, data };
 }
 
-/* Consulta o pagamento no Mercado Pago e atualiza o nosso registro.
+/* Consulta a order no Mercado Pago e atualiza o nosso registro.
    Nunca confia no que chega pelo webhook ou pelo cliente: a fonte é sempre a API. */
-async function sync(mpId: string) {
-  const { ok, data } = await mp(`/v1/payments/${encodeURIComponent(mpId)}`);
+async function sync(orderId: string) {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(orderId)) return null;
+  const { ok, data } = await mp(`/v1/orders/${orderId}`);
   if (!ok) return null;
   const ref = String(data.external_reference ?? '');
   if (!UUID.test(ref)) return null;
   const { data: row } = await sb.from('magioni_payments').select('id, status, amount, mp_payment_id').eq('id', ref).maybeSingle();
   if (!row || (row.mp_payment_id && row.mp_payment_id !== String(data.id))) return null;
 
-  if (data.status === 'approved') {
-    if (Number(data.transaction_amount) + 0.001 < Number(row.amount)) return 'aguardando'; // valor menor que o cobrado
+  if (data.status === 'processed' && data.status_detail === 'accredited') {
+    const paid = Number(data.total_paid_amount ?? data.transactions?.payments?.[0]?.paid_amount ?? 0);
+    if (paid + 0.001 < Number(row.amount)) return 'aguardando'; // valor menor que o cobrado
     await sb.rpc('magioni_confirm_payment', { p_id: row.id });
     return 'pago';
   }
-  if (['cancelled', 'rejected', 'refunded', 'charged_back', 'expired'].includes(data.status)) {
+  if (['failed', 'canceled', 'cancelled', 'expired', 'refunded', 'charged_back'].includes(data.status)) {
     if (row.status === 'aguardando') await sb.from('magioni_payments').update({ status: 'expirado' }).eq('id', row.id);
     return 'expirado';
   }
@@ -97,7 +97,7 @@ async function webhook(req: Request, url: URL) {
   try { body = await req.json(); } catch { /* sem corpo */ }
   const type = body.type ?? body.topic ?? url.searchParams.get('type') ?? url.searchParams.get('topic');
   const dataId = String(body?.data?.id ?? url.searchParams.get('data.id') ?? url.searchParams.get('id') ?? '');
-  if (type !== 'payment' || !dataId) return json({ ok: true });
+  if (type !== 'order' || !dataId) return json({ ok: true });
   if (!(await validSignature(req, dataId))) return json({ error: 'assinatura inválida' }, 401);
   await sync(dataId);
   return json({ ok: true });
@@ -147,20 +147,27 @@ async function criar(body: Record<string, any>) {
   }).select('id').single();
   if (error) return json({ error: 'Não deu pra gerar o Pix agora.' }, 500);
 
-  const pay = await mp('/v1/payments', {
+  const value = amount.toFixed(2);
+  const pay = await mp('/v1/orders', {
     method: 'POST',
     headers: { 'X-Idempotency-Key': row.id },
     body: JSON.stringify({
-      transaction_amount: amount,
-      description: `Pedido de música: ${label}`.slice(0, 250),
-      payment_method_id: 'pix',
-      payer: { email: PAYER_EMAIL, ...(name ? { first_name: name.slice(0, 60) } : {}) },
+      type: 'online',
+      processing_mode: 'automatic',
       external_reference: row.id,
-      notification_url: `${SUPABASE_URL}/functions/v1/pedido-pix?webhook=1`,
-      date_of_expiration: mpDate(expires),
+      total_amount: value,
+      description: `Pedido de música: ${label}`.slice(0, 150),
+      payer: { email: PAYER_EMAIL, ...(name ? { first_name: name.slice(0, 60) } : {}) },
+      transactions: {
+        payments: [{
+          amount: value,
+          payment_method: { id: 'pix', type: 'bank_transfer' },
+          expiration_time: `PT${PIX_MINUTES}M`,
+        }],
+      },
     }),
   });
-  const tx = pay.data?.point_of_interaction?.transaction_data;
+  const tx = pay.data?.transactions?.payments?.[0]?.payment_method;
   if (!pay.ok || !tx?.qr_code) {
     console.error('Mercado Pago recusou o Pix', pay.status, JSON.stringify(pay.data));
     await sb.from('magioni_payments').update({ status: 'cancelado' }).eq('id', row.id);

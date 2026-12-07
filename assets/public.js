@@ -377,7 +377,7 @@ async function checkPix() {
     clearTimeout(pix.timer);
     try { sessionStorage.removeItem('mg_pix'); } catch { /* ignore */ }
     $('#pix-title').textContent = 'Pix expirado';
-    $('#pix-text').textContent = 'O tempo para pagar acabou e o pedido não foi enviado. Se ainda quiser essa música, gere um Pix novo.';
+    $('#pix-text').textContent = 'O tempo para pagar (30 minutos) acabou e o pedido não foi enviado. Se ainda quiser essa música, gere um Pix novo.';
     $('#pix-wait').classList.add('hidden');
     $('#pix-again-box').classList.remove('hidden');
     $('#pix-close').textContent = 'Fechar';
