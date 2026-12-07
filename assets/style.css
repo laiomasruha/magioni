@@ -406,3 +406,14 @@ dialog.sheet {
 .req-count .wait { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: var(--paper); }
 .req-count .wait.pendente { color: var(--amber); }
 .top-songs-card { margin-top: 18px; }
+
+/* ---------- Pedido pago: folha do Pix ---------- */
+.pix-amount { font-family: var(--display); font-size: 40px; line-height: 1; margin: 0 0 14px; color: var(--amber); }
+.pix-qr { display: block; margin: 0 auto 16px; width: 220px; height: 220px; padding: 10px; border-radius: 14px; background: #fff; }
+.pix-status { margin: 14px 0 0; color: var(--muted); font-size: 15px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.pix-status.err { color: var(--red); }
+.pix-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--amber); animation: pix-spin 1s linear infinite; }
+@keyframes pix-spin { to { transform: rotate(360deg); } }
+.status.pago { background: rgba(76,195,138,.16); color: var(--green); margin-left: 6px; }
+.paid-box { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px 14px; margin: 4px 0 16px; }
+.paid-box legend { padding: 0 6px; font-weight: 700; font-size: 14px; }

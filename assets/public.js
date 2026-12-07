@@ -234,6 +234,7 @@ $('#repertoire').addEventListener('click', (e) => {
   state.selected = song;
   $('#dlg-song').textContent = song.title;
   $('#dlg-artist').textContent = song.artist;
+  $('#dlg-send').textContent = paidOnly() ? `Pagar ${brl(state.settings.request_price)} e pedir` : 'Pedir essa';
   $('#req-dialog').showModal();
 });
 
@@ -269,6 +270,11 @@ $('#req-form').addEventListener('submit', async (e) => {
   btn.disabled = true;
   const name = String(fd.get('name') || '').trim();
   const note = String(fd.get('note') || '').trim();
+  if (paidOnly()) {
+    await startPix(song, name, note);
+    btn.disabled = false;
+    return;
+  }
   const { error } = await sb.from('magioni_requests').insert({
     song_id: song.id,
     song_label: `${song.title} — ${song.artist}`,
@@ -297,10 +303,139 @@ $('#req-form').addEventListener('submit', async (e) => {
   showThanks(song);
 });
 
+/* ───── Pedido pago: Pix com confirmação automática ───── */
+const paidOnly = () => !!state.settings?.paid_only;
+const brl = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const pix = { id: null, song: null, code: '', timer: null, form: null };
+
+async function startPix(song, name, note) {
+  const { data, error } = await sb.functions.invoke('pedido-pix', {
+    body: { action: 'criar', song_id: song.id, name: name || null, note: note || null, lat: state.pos?.lat ?? null, lng: state.pos?.lng ?? null },
+  });
+  if (error || !data?.id) {
+    let msg = 'Não deu pra gerar o Pix agora. Tente de novo.';
+    try { const b = await error?.context?.json?.(); if (b?.error) msg = b.error; if (b?.code === 'played') { await loadPlayed(); renderList(); } } catch { /* sem detalhes */ }
+    toast(msg, 'err');
+    refreshSettings();
+    return;
+  }
+  markSent('mg_last_req');
+  try { if (name) localStorage.setItem('mg_name', name); } catch { /* ignore */ }
+  $('#req-dialog').close();
+  $('#req-form').elements.note.value = '';
+  pix.form = { name, note };
+  showPix(song, data);
+}
+
+function showPix(song, data) {
+  pix.id = data.id;
+  pix.song = song;
+  pix.code = data.qr_code;
+  try { sessionStorage.setItem('mg_pix', JSON.stringify({ id: data.id, song })); } catch { /* ignore */ }
+  $('#pix-title').textContent = 'Pague o Pix';
+  $('#pix-text').textContent = `Seu pedido de “${song.title}” entra na fila assim que o pagamento for confirmado.`;
+  $('#pix-amount').textContent = brl(data.amount);
+  const qr = $('#pix-qr');
+  qr.classList.toggle('hidden', !data.qr_code_base64);
+  if (data.qr_code_base64) qr.src = `data:image/png;base64,${data.qr_code_base64}`;
+  $('#pix-wait').classList.remove('hidden');
+  $('#pix-again-box').classList.add('hidden');
+  setPixStatus('Aguardando pagamento…');
+  $('#pix-close').textContent = 'Cancelar';
+  const dlg = $('#pix-sheet');
+  if (!dlg.open) dlg.showModal();
+  pollPix();
+}
+
+function setPixStatus(text, err = false) {
+  const el = $('#pix-status');
+  el.className = `pix-status${err ? ' err' : ''}`;
+  el.innerHTML = `${err ? '' : '<span class="pix-spin" aria-hidden="true"></span> '}${esc(text)}`;
+}
+
+function stopPix() {
+  clearTimeout(pix.timer);
+  pix.timer = null;
+  pix.id = null;
+  try { sessionStorage.removeItem('mg_pix'); } catch { /* ignore */ }
+}
+
+async function checkPix() {
+  if (!pix.id) return;
+  const id = pix.id;
+  const { data } = await sb.functions.invoke('pedido-pix', { body: { action: 'status', id } });
+  if (id !== pix.id) return;
+  if (data?.status === 'pago') {
+    const song = pix.song;
+    stopPix();
+    $('#pix-sheet').close();
+    showThanks(song, true);
+    return;
+  }
+  if (data?.status === 'expirado' || data?.status === 'cancelado') {
+    pix.id = null;
+    clearTimeout(pix.timer);
+    try { sessionStorage.removeItem('mg_pix'); } catch { /* ignore */ }
+    $('#pix-title').textContent = 'Pix expirado';
+    $('#pix-text').textContent = 'O tempo para pagar acabou e o pedido não foi enviado. Se ainda quiser essa música, gere um Pix novo.';
+    $('#pix-wait').classList.add('hidden');
+    $('#pix-again-box').classList.remove('hidden');
+    $('#pix-close').textContent = 'Fechar';
+    return;
+  }
+  // Página recarregada no meio do pagamento: mostra o Pix de novo
+  if (data?.status === 'aguardando' && data.qr_code && !$('#pix-sheet').open) {
+    return showPix(pix.song, { id, amount: data.amount, qr_code: data.qr_code });
+  }
+  pix.timer = setTimeout(checkPix, 4000);
+}
+function pollPix() {
+  clearTimeout(pix.timer);
+  pix.timer = setTimeout(checkPix, 4000);
+}
+// Voltou do app do banco: confere na hora
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && pix.id) { clearTimeout(pix.timer); checkPix(); }
+});
+
+$('#pix-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(pix.code);
+    toast('Código copiado! Cole no app do banco, em Pix → Copia e cola.');
+  } catch {
+    window.prompt('Copie o código Pix:', pix.code);
+  }
+});
+$('#pix-again').addEventListener('click', async () => {
+  const song = pix.song;
+  if (!song) return;
+  const b = $('#pix-again');
+  b.disabled = true;
+  await startPix(song, pix.form?.name || '', pix.form?.note || '');
+  b.disabled = false;
+});
+$('#pix-close').addEventListener('click', () => {
+  if (pix.id && !confirm('Se você já pagou, o pedido entra na fila mesmo assim. Fechar esta tela?')) return;
+  stopPix();
+  $('#pix-sheet').close();
+});
+$('#pix-sheet').addEventListener('cancel', (e) => { if (pix.id) e.preventDefault(); });
+
+// Recarregou a página no meio do pagamento: retoma o Pix em aberto
+async function resumePix() {
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem('mg_pix') || 'null'); } catch { /* ignore */ }
+  if (!saved?.id || !saved.song) return;
+  pix.id = saved.id;
+  pix.song = saved.song;
+  checkPix();
+}
+
 /* ───── Agradecimento depois do pedido ───── */
-function showThanks(song) {
+function showThanks(song, paid = false) {
   const st = state.settings || {};
   const artist = st.artist_name || 'Mag!on!';
+  $('#thanks-title').textContent = paid ? 'Pagamento confirmado!' : 'Pedido enviado!';
   $('#thanks-text').textContent = `“${song.title}” já está na lista do ${artist}${/[.!?]$/.test(artist) ? '' : '.'} Obrigado pelo pedido!`;
   const handle = (st.instagram || '').replace(/^@/, '').trim();
   const ig = $('#thanks-ig');
@@ -309,9 +444,9 @@ function showThanks(song) {
     ig.href = `https://instagram.com/${encodeURIComponent(handle)}`;
     ig.innerHTML = `${ICONS.ig}Seguir @${esc(handle)} no Instagram`;
   }
-  const pix = $('#thanks-pix');
-  pix.classList.toggle('hidden', !st.pix_key);
-  pix.innerHTML = `${ICONS.pix}Contribuir com um Pix`;
+  const tip = $('#thanks-pix');
+  tip.classList.toggle('hidden', !st.pix_key || paid);
+  tip.innerHTML = `${ICONS.pix}Contribuir com um Pix`;
   $('#thanks-pixkey').classList.add('hidden');
   const dlg = $('#thanks');
   if (typeof dlg.showModal === 'function') dlg.showModal();
@@ -399,4 +534,5 @@ try {
 } catch { /* ignore */ }
 
 load();
+resumePix();
 autoUpdate(['/cardapio', '/assets/public.js', '/assets/lib.js', '/assets/style.css']);

@@ -193,7 +193,7 @@ async function loadRequests() {
           const n = g.items.length;
           const people = g.items.map((r) => `
             <li>
-              <span class="who">${r.requester_name ? esc(r.requester_name) : 'Alguém'}</span>
+              <span class="who">${r.requester_name ? esc(r.requester_name) : 'Alguém'}</span>${r.paid_amount != null ? `<span class="status pago">Pix ${Number(r.paid_amount).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</span> ` : ''}
               <span class="item-meta ago" data-t="${r.created_at}">${timeAgo(r.created_at)}</span>
               ${r.note ? `<p class="item-note">${esc(r.note)}</p>` : ''}
             </li>`).join('');
@@ -462,6 +462,8 @@ async function loadSettings() {
   state.settings = data;
   const f = $('#settings-form');
   ['artist_name', 'tagline', 'instagram', 'pix_key', 'spotify_url', 'ep_name'].forEach((k) => (f.elements[k].value = data[k] || ''));
+  f.elements.paid_only.checked = !!data.paid_only;
+  f.elements.request_price.value = data.request_price != null ? Number(data.request_price).toFixed(2) : '5.00';
   $('#req-open').checked = !!data.requests_open;
   fillGeo(data);
 }
@@ -573,6 +575,10 @@ $('#settings-form').addEventListener('submit', async (e) => {
   patch.artist_name = patch.artist_name || 'Mag!on!';
   patch.tagline = patch.tagline || '';
   if (patch.instagram) patch.instagram = patch.instagram.replace(/^@/, '');
+  const price = Math.round(Number(String(f.elements.request_price.value).replace(',', '.')) * 100) / 100;
+  if (!(price >= 1 && price <= 1000)) return toast('O valor por pedido precisa ser entre R$ 1 e R$ 1.000.', 'err');
+  patch.request_price = price;
+  patch.paid_only = f.elements.paid_only.checked;
   const { error } = await sb.from('magioni_settings').update(patch).eq('id', 1);
   toast(error ? 'Erro ao salvar.' : 'Configurações salvas.', error ? 'err' : 'ok');
 });

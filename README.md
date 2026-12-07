@@ -28,6 +28,20 @@ Para liberar outro e-mail:
 insert into public.magioni_admins (email) values ('email@exemplo.com');
 ```
 
+## Pedidos pagos (Pix pelo Mercado Pago)
+
+Em Configurações → **Pedidos pagos**, a opção "Somente pedidos pagos" faz o público pagar um Pix (valor definido no painel) para pedir música. O site gera um Pix só para aquele pedido e espera a confirmação do Mercado Pago; quando o pagamento cai, o pedido entra na fila com a etiqueta "Pix R$ …". Pix não pago expira em 15 minutos.
+
+Configuração (uma vez só):
+
+1. Rode `supabase/pagamentos.sql` no SQL Editor do Supabase.
+2. No Mercado Pago (conta que vai receber, com uma chave Pix cadastrada): Suas integrações → criar aplicação → **Credenciais de produção** → copie o *Access Token*.
+3. No Supabase → Edge Functions → Secrets, crie `MP_ACCESS_TOKEN` com esse token.
+4. Publique a função: `supabase functions deploy pedido-pix --no-verify-jwt` (a verificação de JWT fica desligada porque o Mercado Pago chama a função direto).
+5. Opcional, mais segurança: no Mercado Pago, em Webhooks, cadastre a URL `https://<projeto>.supabase.co/functions/v1/pedido-pix?webhook=1` com o evento **Pagamentos**, e salve a "assinatura secreta" como `MP_WEBHOOK_SECRET` nos Secrets.
+
+A função nunca confia no aviso recebido: sempre consulta o pagamento na API do Mercado Pago antes de liberar o pedido. Com a opção ligada, o banco também recusa pedido gravado direto (sem passar pelo Pix).
+
 ## Deploy na Vercel
 
 1. Em vercel.com → **Add New… → Project** → importe `laiomasruha/magioni`.
@@ -52,5 +66,7 @@ assets/style.css    estilos
 supabase/schema.sql tabelas e políticas
 supabase/seed.sql   repertório inicial (cardápio impresso)
 supabase/site.sql   tabela magioni_site com o conteúdo inicial do site
+supabase/pagamentos.sql  pedidos pagos (flag, valor, tabela magioni_payments)
+supabase/functions/pedido-pix  gera o Pix e confirma o pagamento (Mercado Pago)
 vercel.json         rotas limpas (/admin) e cabeçalhos
 ```

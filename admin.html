@@ -264,6 +264,12 @@
         <label class="field"><span>Chave Pix</span><input class="input" name="pix_key" maxlength="120" /></label>
         <label class="field"><span>Link do Spotify</span><input class="input" name="spotify_url" type="url" placeholder="https://open.spotify.com/…" /></label>
         <label class="field"><span>Nome do EP / álbum</span><input class="input" name="ep_name" maxlength="80" /></label>
+        <fieldset class="paid-box">
+          <legend>Pedidos pagos</legend>
+          <label class="row item-meta" style="margin-bottom:12px"><input type="checkbox" class="switch" name="paid_only" /> Somente pedidos pagos</label>
+          <label class="field"><span>Valor por pedido (R$)</span><input class="input" name="request_price" type="number" min="1" max="1000" step="0.01" inputmode="decimal" /></label>
+          <p class="item-meta" style="margin:0">Ligado: o público só consegue pedir música pagando um Pix desse valor. O pedido entra na fila sozinho quando o Mercado Pago confirma o pagamento; se não pagar em 15 minutos, o Pix expira. O dinheiro cai na conta Mercado Pago (taxa de 0,99%).</p>
+        </fieldset>
         <button class="btn" type="submit">Salvar</button>
       </form>
       <form class="card" id="password-form" style="margin-top:14px">

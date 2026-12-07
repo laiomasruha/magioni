@@ -110,6 +110,25 @@
     </form>
   </dialog>
 
+  <dialog class="sheet" id="pix-sheet" aria-labelledby="pix-title">
+    <div class="sheet-body">
+      <h2 id="pix-title">Pague o Pix</h2>
+      <p class="sheet-text" id="pix-text"></p>
+      <div id="pix-wait">
+        <p class="pix-amount" id="pix-amount"></p>
+        <img class="pix-qr hidden" id="pix-qr" alt="QR code do Pix" width="220" height="220" />
+        <div class="sheet-actions">
+          <button class="btn block" type="button" id="pix-copy">Copiar código Pix (copia e cola)</button>
+        </div>
+        <p class="pix-status" id="pix-status" aria-live="polite"><span class="pix-spin" aria-hidden="true"></span> Aguardando pagamento…</p>
+      </div>
+      <div class="sheet-actions hidden" id="pix-again-box">
+        <button class="btn block" type="button" id="pix-again">Gerar outro Pix</button>
+      </div>
+      <button class="sheet-close" type="button" id="pix-close">Cancelar</button>
+    </div>
+  </dialog>
+
   <dialog class="sheet" id="thanks" aria-labelledby="thanks-title">
     <div class="sheet-body">
       <p class="sheet-icon" aria-hidden="true">🎶</p>
